@@ -19,12 +19,12 @@ function respondJson(int $status, array $payload): void
     exit;
 }
 
-function strLen(string $value): int
+function utf8Length(string $value): int
 {
     return function_exists('mb_strlen') ? mb_strlen($value, 'UTF-8') : strlen($value);
 }
 
-function strSlice(string $value, int $start, int $length): string
+function utf8Slice(string $value, int $start, int $length): string
 {
     return function_exists('mb_substr')
         ? mb_substr($value, $start, $length, 'UTF-8')
@@ -153,14 +153,14 @@ function sanitizeSingleLine(string $value, int $maxLen = 200): string
     $cleaned = stripNullBytes($value);
     $cleaned = preg_replace('/[\r\n\t]+/', ' ', $cleaned) ?? $cleaned;
     $cleaned = preg_replace('/\s+/', ' ', $cleaned) ?? $cleaned;
-    return strSlice(trim($cleaned), 0, $maxLen);
+    return utf8Slice(trim($cleaned), 0, $maxLen);
 }
 
 function sanitizeMultiLine(string $value, int $maxLen = 2000): string
 {
     $cleaned = stripNullBytes($value);
     $cleaned = str_replace(["\r\n", "\r"], "\n", $cleaned);
-    return strSlice(trim($cleaned), 0, $maxLen);
+    return utf8Slice(trim($cleaned), 0, $maxLen);
 }
 
 function escapeHtml(string $value): string
@@ -213,6 +213,8 @@ function validateAndNormalizeEnquiry(array $raw): array
     $rawTravelDate = (string)($raw['dt'] ?? $raw['travelDate'] ?? '');
     $rawTravellers = (string)($raw['tr'] ?? $raw['travellers'] ?? '');
     $rawMessage = (string)($raw['m'] ?? $raw['message'] ?? '');
+    $rawSource = sanitizeSingleLine((string)($raw['source'] ?? 'contact'), 20);
+    $source = ($rawSource === 'popup') ? 'popup' : 'contact';
 
     foreach ([$rawName, $rawPhone, $rawEmail, $rawTourType, $rawDestination, $rawTravelDate] as $field) {
         if (hasHeaderInjection($field)) {
@@ -276,12 +278,14 @@ function validateAndNormalizeEnquiry(array $raw): array
             'travelDate' => $travelDate,
             'travellers' => $travellers,
             'message' => $message,
+            'source' => $source,
         ],
     ];
 }
 
 function buildEnquiryEmail(array $data): array
 {
+    $isPopup = (($data['source'] ?? 'contact') === 'popup');
     $now = new DateTimeImmutable('now', new DateTimeZone('Asia/Kolkata'));
     $timestamp = $now->format('l, j F Y, g:i:s A') . ' (IST)';
 
@@ -296,10 +300,12 @@ function buildEnquiryEmail(array $data): array
     $travellersDisplay = $data['travellers'] !== '' ? $data['travellers'] : 'Not specified';
     $messageDisplay = $data['message'] !== '' ? $data['message'] : 'No special requirements mentioned.';
 
-    $subject = 'New Travel Enquiry – Maria Tours';
+    $subject = $isPopup
+        ? 'New Website Popup Enquiry – Maria Tours'
+        : 'New Travel Enquiry – Maria Tours';
 
     $text = implode("\n", [
-        'NEW TRAVEL ENQUIRY – MARIA TOURS',
+        $isPopup ? 'NEW WEBSITE POPUP ENQUIRY – MARIA TOURS' : 'NEW TRAVEL ENQUIRY – MARIA TOURS',
         '========================================',
         'Customer Name:              ' . $data['name'],
         'Email Address:              ' . $emailDisplay,
@@ -367,9 +373,9 @@ function buildEnquiryEmail(array $data): array
         <table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:18px;overflow:hidden;border:1px solid #ece5d8;box-shadow:0 8px 24px rgba(29,36,51,0.08);">
           <tr>
             <td style="background:#0e9aa7;background:linear-gradient(135deg,#0e9aa7,#14b8a6);padding:26px 28px;color:#ffffff;">
-              <div style="font-size:12px;font-weight:700;letter-spacing:1.6px;text-transform:uppercase;opacity:0.9;">Website Enquiry Notification</div>
+              <div style="font-size:12px;font-weight:700;letter-spacing:1.6px;text-transform:uppercase;opacity:0.9;">' . ($isPopup ? 'Website Popup Enquiry' : 'Website Enquiry Notification') . '</div>
               <h1 style="margin:6px 0 4px;font-family:Georgia,\'Times New Roman\',serif;font-size:24px;line-height:1.25;color:#ffffff;">Maria Tours</h1>
-              <p style="margin:0;font-size:14px;opacity:0.95;">A visitor submitted a new travel enquiry via the Contact Us form.</p>
+              <p style="margin:0;font-size:14px;opacity:0.95;">' . ($isPopup ? 'A visitor submitted a new travel enquiry via the global website popup.' : 'A visitor submitted a new travel enquiry via the Contact Us form.') . '</p>
             </td>
           </tr>
           <tr>
@@ -452,6 +458,7 @@ function sendGmailSmtp(
         'ssl' => [
             'verify_peer' => true,
             'verify_peer_name' => true,
+            'peer_name' => 'smtp.gmail.com',
             'allow_self_signed' => false,
         ],
     ]);
